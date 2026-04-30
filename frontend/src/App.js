@@ -1,0 +1,22 @@
+import { useState } from 'react';
+import '@/App.css';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import HomePage from '@/pages/HomePage';
+import AnalysisPage from '@/pages/AnalysisPage';
+import ResultsPage from '@/pages/ResultsPage';
+
+function App() {
+  return (
+    <div className="App">
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/analyze" element={<AnalysisPage />} />
+          <Route path="/results" element={<ResultsPage />} />
+        </Routes>
+      </BrowserRouter>
+    </div>
+  );
+}
+
+export default App;
