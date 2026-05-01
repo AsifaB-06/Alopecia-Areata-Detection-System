@@ -22,10 +22,19 @@ import json
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# MongoDB connection (optional in cloud deploys)
+mongo_url = os.environ.get("MONGO_URL")
+db_name = os.environ.get("DB_NAME", "alopecia_detection")
+client = None
+db = None
+
+if mongo_url:
+    try:
+        client = AsyncIOMotorClient(mongo_url)
+        db = client[db_name]
+        print("MongoDB connection configured")
+    except Exception as e:
+        print(f"MongoDB initialization failed, continuing without DB: {e}")
 
 # Create the main app without a prefix
 app = FastAPI()
@@ -294,7 +303,7 @@ async def analyze_alopecia(
             }
         )
         
-        # Store result in database
+        # Store result in database when available
         result_doc = {
             "id": str(uuid.uuid4()),
             "risk_level": risk_level,
@@ -313,7 +322,10 @@ async def analyze_alopecia(
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
         
-        await db.analyses.insert_one(result_doc)
+        if db is not None:
+            await db.analyses.insert_one(result_doc)
+        else:
+            logger.warning("Skipping DB save because MongoDB is not configured")
         
         return {
             "id": result_doc["id"],
@@ -335,6 +347,8 @@ async def analyze_alopecia(
 async def get_analysis_history():
     """Get all past analyses"""
     try:
+        if db is None:
+            return {"analyses": []}
         analyses = await db.analyses.find({}, {"_id": 0}).sort("timestamp", -1).limit(50).to_list(50)
         return {"analyses": analyses}
     except Exception as e:
@@ -391,4 +405,5 @@ app.add_middleware(
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
-    client.close()
+    if client is not None:
+        client.close()
