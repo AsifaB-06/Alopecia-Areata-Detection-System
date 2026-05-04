@@ -1,8 +1,7 @@
 from fastapi import FastAPI, APIRouter, UploadFile, File, Form, HTTPException
-from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
+from motor.motor_asyncio import AsyncIOMotorClient  # type: ignore[import-untyped]
 import os
 import logging
 from pathlib import Path
@@ -11,33 +10,29 @@ from typing import List, Dict, Optional
 import uuid
 from datetime import datetime, timezone
 import numpy as np
-import cv2
-from PIL import Image
-import io
+import cv2  # type: ignore[import-untyped]
 import base64
-from tensorflow import keras
-from tensorflow.keras import layers
-import json
-
+from tensorflow import keras  # type: ignore[import-untyped]
+from tensorflow.keras import layers  # type: ignore[import-untyped]
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection (optional in cloud deploys)
-mongo_url = os.environ.get("MONGO_URL")
-db_name = os.environ.get("DB_NAME", "alopecia_detection")
-client = None
-db = None
-
-if mongo_url:
-    try:
-        client = AsyncIOMotorClient(mongo_url)
-        db = client[db_name]
-        print("MongoDB connection configured")
-    except Exception as e:
-        print(f"MongoDB initialization failed, continuing without DB: {e}")
+# MongoDB connection
+mongo_url = os.environ['MONGO_URL']
+client = AsyncIOMotorClient(mongo_url)
+db = client[os.environ['DB_NAME']]
 
 # Create the main app without a prefix
 app = FastAPI()
+
+_cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=_cors_origins or ["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
@@ -261,10 +256,9 @@ async def analyze_alopecia(
         contents = await image.read()
         nparr = np.frombuffer(contents, np.uint8)
         img_array = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        img_array = cv2.cvtColor(img_array, cv2.COLOR_BGR2RGB)
-        
         if img_array is None:
             raise HTTPException(status_code=400, detail="Invalid image file")
+        img_array = cv2.cvtColor(img_array, cv2.COLOR_BGR2RGB)
         
         # Prepare clinical data
         clinical_features = np.array([
@@ -303,7 +297,7 @@ async def analyze_alopecia(
             }
         )
         
-        # Store result in database when available
+        # Store result in database
         result_doc = {
             "id": str(uuid.uuid4()),
             "risk_level": risk_level,
@@ -322,11 +316,11 @@ async def analyze_alopecia(
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
         
-        if db is not None:
+        try:
             await db.analyses.insert_one(result_doc)
-        else:
-            logger.warning("Skipping DB save because MongoDB is not configured")
-        
+        except Exception as db_err:
+            logger.warning("Could not save analysis to database: %s", db_err)
+
         return {
             "id": result_doc["id"],
             "risk_level": risk_level,
@@ -339,6 +333,8 @@ async def analyze_alopecia(
             "timestamp": result_doc["timestamp"]
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Analysis error: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
@@ -347,8 +343,6 @@ async def analyze_alopecia(
 async def get_analysis_history():
     """Get all past analyses"""
     try:
-        if db is None:
-            return {"analyses": []}
         analyses = await db.analyses.find({}, {"_id": 0}).sort("timestamp", -1).limit(50).to_list(50)
         return {"analyses": analyses}
     except Exception as e:
@@ -395,15 +389,6 @@ def generate_recommendations(risk_level: str, clinical_data: dict) -> List[str]:
 # Include the router in the main app
 app.include_router(api_router)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 @app.on_event("shutdown")
 async def shutdown_db_client():
-    if client is not None:
-        client.close()
+    client.close()
